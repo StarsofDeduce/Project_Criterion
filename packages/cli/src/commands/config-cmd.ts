@@ -6,14 +6,18 @@ import {
   detectProjectStack,
   detectStage,
   findRepoRoot,
+  inspectGitAuth,
+  isProcessAlive,
   getCustomRulesFilePath,
   getGlobalConfigPath,
   getPluginsDirPath,
   getProjectOverridePath,
+  listTrackedProcesses,
   listWaivers,
   loadAllCustomRules,
   loadConfig,
   readRecentTraces,
+  reapBadProcesses,
   resolveEffectiveTier,
   revokeWaiver,
   saveConfigLayer,
@@ -68,6 +72,7 @@ export async function runStatusCommand(args: string[]): Promise<number> {
   const repoRoot = findRepoRoot(cwd) ?? cwd;
   const config = loadConfig(repoRoot);
   const git = collectGitSnapshot(cwd, config);
+  const gitAuth = inspectGitAuth(cwd);
   const stack = detectProjectStack(git.repoRoot);
   const { stage, source } = detectStage(
     { host: 'cli', event: 'manual_check', cwd, sessionId: `cli:${repoRoot}` },
@@ -93,6 +98,14 @@ export async function runStatusCommand(args: string[]): Promise<number> {
           upstream: git.upstream,
           ahead: git.ahead,
           behind: git.behind,
+          gitAuth: {
+            hasUserIdentity: gitAuth.hasUserIdentity,
+            hasRemoteAuth: gitAuth.hasRemoteAuth,
+            ghAuthenticated: gitAuth.ghAuthenticated,
+            ghAccount: gitAuth.ghAccount,
+            hasSshKey: gitAuth.hasSshKey,
+            credentialHelper: gitAuth.credentialHelper,
+          },
           stack,
           configuredTier: config.tier,
           effectiveTier,
@@ -121,6 +134,17 @@ export async function runStatusCommand(args: string[]): Promise<number> {
   if (git.upstream) {
     console.log(`  Upstream  : ${git.upstream} (ahead ${git.ahead}, behind ${git.behind})`);
   }
+  const authSummary = [
+    gitAuth.hasUserIdentity ? `identity=ok` : `identity=missing`,
+    gitAuth.ghAuthenticated
+      ? `gh=${gitAuth.ghAccount ?? 'logged-in'}`
+      : gitAuth.credentialHelper
+        ? `helper=${gitAuth.credentialHelper}`
+        : gitAuth.hasSshKey
+          ? 'ssh=present'
+          : 'remote-auth=none',
+  ].join(', ');
+  console.log(`  GitAuth   : ${authSummary}`);
   const stackLabel =
     stack.languages.length > 0
       ? `${stack.languages.join(', ')}${stack.frameworks.length ? ` [${stack.frameworks.join(', ')}]` : ''}${stack.packageManager ? ` (${stack.packageManager})` : ''}${stack.isMonorepo ? ' monorepo' : ''}`
@@ -434,5 +458,73 @@ export async function runTraceCommand(args: string[]): Promise<number> {
     );
   }
   console.log(`\nTotal estimated tokens saved across shown traces: ~${totalSaved}`);
+  return 0;
+}
+
+export async function runProcsCommand(args: string[]): Promise<number> {
+  const now = Date.now();
+  const procs = listTrackedProcesses();
+  if (args.includes('--json')) {
+    console.log(
+      JSON.stringify(
+        procs.map((p) => ({
+          ...p,
+          alive: isProcessAlive(p.pid),
+          ageMs: now - p.startedAt,
+          hung: isProcessAlive(p.pid) && now - p.startedAt > p.maxLifetimeMs,
+        })),
+        null,
+        2,
+      ),
+    );
+    return 0;
+  }
+
+  if (procs.length === 0) {
+    console.log('No tracked Criterion processes.');
+    return 0;
+  }
+
+  console.log('Tracked Criterion Processes:');
+  for (const p of procs) {
+    const alive = isProcessAlive(p.pid);
+    const ageSec = Math.round((now - p.startedAt) / 1000);
+    const status = !alive
+      ? 'STALE'
+      : now - p.startedAt > p.maxLifetimeMs
+        ? 'HUNG/BAD'
+        : 'RUNNING';
+    console.log(
+      `  PID=${String(p.pid).padEnd(7)} ${status.padEnd(9)} ${p.kind}${p.event ? `:${p.event}` : ''} age=${ageSec}s${
+        p.command ? ` cmd="${p.command}"` : ''
+      }`,
+    );
+  }
+  return 0;
+}
+
+export async function runKillBadCommand(args: string[]): Promise<number> {
+  const killAll = args.includes('--all');
+  const res = reapBadProcesses({ killAll });
+
+  if (args.includes('--json')) {
+    console.log(JSON.stringify(res, null, 2));
+    return 0;
+  }
+
+  if (res.killed.length === 0 && res.prunedStale === 0) {
+    console.log(
+      `No bad processes found (inspected=${res.inspected}, active=${res.remaining.length}).`,
+    );
+    return 0;
+  }
+
+  for (const k of res.killed) {
+    console.log(`Cancelled PID ${k.pid} (${k.label}) — ${k.reason}`);
+  }
+  if (res.prunedStale > 0) {
+    console.log(`Pruned ${res.prunedStale} dead/stale process record(s).`);
+  }
+  console.log(`Remaining active tracked processes: ${res.remaining.length}`);
   return 0;
 }

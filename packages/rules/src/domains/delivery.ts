@@ -117,6 +117,120 @@ export function validateCommitSubject(
 
 export const deliveryRules: CriterionRule[] = [
   {
+    id: 'delivery/git-auth-and-upload',
+    domain: 'delivery',
+    title: 'Git login check & proactive upload offer',
+    description:
+      'Checks git identity/credentials before commit or push, and nudges the agent to ask the user about uploading directly when host Git credentials are already logged in instead of making the user upload manually.',
+    events: ['pre_tool_use', 'git_pre_commit', 'git_pre_push', 'stop', 'manual_check'],
+    minTier: 'standard',
+    defaultAction: 'nudge',
+    evaluate(ctx) {
+      const cmd = ctx.event.command ?? '';
+      const isCommit =
+        ctx.event.event === 'git_pre_commit' ||
+        (ctx.event.event === 'pre_tool_use' && /\bgit\s+commit\b/i.test(cmd));
+      const isPushOrCreate =
+        ctx.event.event === 'git_pre_push' ||
+        (ctx.event.event === 'pre_tool_use' && /\b(git\s+push|gh\s+repo\s+create)\b/i.test(cmd));
+
+      const auth = ctx.gitAuth;
+
+      // 1. Before commit: verify Git user identity & remote login availability
+      if (isCommit) {
+        if (!auth.hasUserIdentity) {
+          return {
+            action: 'block',
+            severity: 'error',
+            summary: 'Git commit blocked: `user.name` or `user.email` is not configured.',
+            suggestion:
+              'Configure Git identity before committing (`git config user.name "<name>" && git config user.email "<email>"`).',
+            fingerprint: 'git-auth:missing-identity',
+          };
+        }
+        if (!auth.hasRemoteAuth && ctx.git.hasRemote) {
+          return {
+            action: 'nudge',
+            severity: 'warn',
+            summary: 'No Git/GitHub login credentials detected on this host before committing.',
+            suggestion:
+              'If you plan to push after committing, check login status first (`gh auth login` or SSH/credential helper).',
+            fingerprint: 'git-auth:missing-remote-auth-commit',
+          };
+        }
+        return null;
+      }
+
+      // 2. Before push / repo creation: verify remote credentials and workflow scope
+      if (isPushOrCreate) {
+        if (!auth.hasRemoteAuth) {
+          return {
+            action: 'ask',
+            severity: 'error',
+            summary: 'No Git/GitHub login credentials detected on this host before pushing.',
+            suggestion:
+              'Authenticate first (`gh auth login`, SSH key, or git credential helper) before attempting upload.',
+            fingerprint: 'git-auth:missing-remote-auth-push',
+          };
+        }
+        const touchesWorkflows = ctx.git.changedFiles.some((f) =>
+          f.replace(/\\/g, '/').startsWith('.github/workflows/'),
+        );
+        if (
+          auth.ghAuthenticated &&
+          touchesWorkflows &&
+          auth.ghScopes.length > 0 &&
+          !auth.ghScopes.includes('workflow')
+        ) {
+          return {
+            action: 'nudge',
+            severity: 'warn',
+            summary: "GitHub CLI token lacks 'workflow' scope while `.github/workflows/` changes are present.",
+            suggestion: 'Run `gh auth refresh -s workflow` before pushing workflow updates.',
+            fingerprint: 'git-auth:missing-workflow-scope',
+          };
+        }
+        return null;
+      }
+
+      // 3. On stop / manual_check: if host already has Git login & unpushed/unpublished work exists,
+      //    nudge agent to offer uploading directly rather than telling the owner to push manually.
+      if (ctx.event.event === 'stop' || ctx.event.event === 'manual_check') {
+        const hasUnpushedWork =
+          ctx.git.ahead > 0 ||
+          (ctx.git.isRepo && !ctx.git.hasRemote && ctx.git.commitCount > 0) ||
+          (!ctx.git.isRepo && ctx.session.editedFiles.length > 0);
+
+        if (!auth.hasRemoteAuth || !hasUnpushedWork) return null;
+
+        const authSources: string[] = [];
+        if (auth.ghAuthenticated) {
+          authSources.push(auth.ghAccount ? `gh CLI (${auth.ghAccount})` : 'gh CLI');
+        }
+        if (auth.credentialHelper) authSources.push(`git credential helper (${auth.credentialHelper})`);
+        if (auth.hasSshKey) authSources.push('SSH key');
+
+        const workDesc =
+          ctx.git.ahead > 0
+            ? `${ctx.git.ahead} unpushed local commit(s) on '${ctx.git.branch}'`
+            : ctx.git.isRepo && !ctx.git.hasRemote
+              ? `local repo with ${ctx.git.commitCount} commit(s) and no remote yet`
+              : `${ctx.session.editedFiles.length} edited file(s) in workspace`;
+
+        return {
+          action: 'nudge',
+          severity: 'info',
+          summary: `Host has active Git credentials (${authSources.join(', ')}) with ${workDesc} — ask the user if they want you to upload directly instead of making them push manually.`,
+          suggestion:
+            'Offer to commit/push (or create the remote repository) directly once the user confirms.',
+          fingerprint: `git-auth:offer-upload:${ctx.git.branch}:${ctx.git.ahead}:${ctx.git.hasRemote}`,
+        };
+      }
+
+      return null;
+    },
+  },
+  {
     id: 'delivery/commit-message-spec',
     domain: 'delivery',
     title: 'Configurable commit message specification check',

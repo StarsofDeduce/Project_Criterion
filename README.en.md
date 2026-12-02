@@ -47,7 +47,7 @@ Host Adapters (Antigravity Hooks | Claude Code Hooks | Git Hooks | Minimal MCP)
 ## Key Capabilities
 
 - **6 Intensity Tiers + Adaptive Auto-Shifting**: `off` / `chill` / `standard` / `strict` / `paranoid` / `auto` (default `auto` adapts dynamically across `prototype -> implement -> deliver -> release` and escalates on high/critical change risk).
-- **6 Built-in Domains · 19 Rules**: Remote sync, protected branches, forbidden artifacts, destructive command gates, scope drift, large diff chunking, dependency & lockfile checks, multi-language code hygiene, verification closure before stop, multi-language secret/sink scanning, risk-gated semantic security audit, customizable commit/PR specs, branch naming, and contract-doc sync.
+- **6 Built-in Domains · 21 Rules**: Remote sync, protected branches, forbidden artifacts, **re-entrancy/execution loop detection & hung bad-process cancellation**, destructive command gates, scope drift, large diff chunking, dependency & lockfile checks, multi-language code hygiene, verification closure before stop, multi-language secret/sink scanning, risk-gated semantic security audit, Git login checks & proactive direct-upload offers, customizable commit/PR specs, branch naming, and contract-doc sync.
 - **Path-Scoped Policies (`pathPolicies` + `ignorePaths`)**: Escalate critical directories (e.g., `src/payments/**`) to `paranoid` while relaxing experimental folders (e.g., `experiments/**`) to `chill`.
 - **Automatic Stack & Verification Detection**: Detects JS/TS, Python, Go, Rust, and Java stacks plus package managers, recommending exact verification commands (e.g., `npm run typecheck && npm test`, `pytest`, `cargo test`).
 - **Personal-First & Zero Repo Pollution**: All config, per-repo overrides, session caches, waivers, and traces live in `~/.criterion/`, keeping your Git workspaces completely clean.
@@ -95,7 +95,7 @@ npm link -w @criterion/cli
 # 1. Inspect detected stack, suggested verify commands, stage, tier, and domains
 node packages/cli/dist/bin.js status
 
-# 2. List all 19 built-in rules (+ any custom rules)
+# 2. List all 21 built-in rules (+ any custom rules)
 node packages/cli/dist/bin.js rules
 
 # 3. Smoke-test Antigravity PreToolUse blocking a vague commit message (expect decision: "deny")
@@ -137,10 +137,12 @@ criterion toggle security/targeted-audit-skill off --project
 criterion waive verification/verify-before-stop --reason "docs only" --scope once
 criterion waive --list
 
-# Scaffold custom rules & inspect explainable decision traces + token savings
+# Scaffold custom rules, inspect traces, and reap hung/bad processes
 criterion init-rule no-prod-curl --declarative
 criterion init-rule my-custom-guard --plugin
 criterion trace --limit 20
+criterion ps
+criterion kill-bad
 ```
 
 ### Path Policy Example (`~/.criterion/config.yaml`)
@@ -160,15 +162,15 @@ pathPolicies:
 
 ---
 
-## Built-in Domains & Rules (19 Rules)
+## Built-in Domains & Rules (21 Rules)
 
 | Domain | Rules | Behavior & Token Strategy |
 | :--- | :--- | :--- |
 | `git-sync` | `remote-sync`, `protected-branch`, `forbidden-artifacts` | TTL-cached short-timeout fetch; nudges on session start, blocks `git push` when behind/diverged; blocks `.env`/private keys |
-| `scope-guard` | `destructive-command`, `scope-drift`, `large-diff-chunking`, `dependency-change`, `orphan-lockfile-edit` | Blocks destructive commands even at `chill`; wakes `criterion-scope-review` on wide blast radius |
+| `scope-guard` | `loop-detector`, `destructive-command`, `scope-drift`, `large-diff-chunking`, `dependency-change`, `orphan-lockfile-edit` | 0-token hook re-entrancy breaker, blind retry/oscillation loop detection, and hung bad-process reaping; destructive op & blast-radius guards |
 | `verification` | `verify-before-stop`, `code-hygiene`, `test-coverage-nudge` | 0-token `PostToolUse` tracking + stack-exact verify suggestions on `Stop`; multi-language residue scan (JS/TS/Python/Go/Rust) |
 | `security` | `secrets-scan`, `dangerous-patterns`, `targeted-audit-skill` | L1 0-token secret & multi-lang sink scan; L3 wakes `criterion-security-audit` only at `deliver/release` + high/critical risk |
-| `delivery` | `commit-message-spec`, `branch-naming`, `push-readiness-gate`, `pr-craft-guide` | Configurable commit conventions & language; wakes `criterion-release-gate` on release push and `criterion-pr-craft` with user template |
+| `delivery` | `git-auth-and-upload`, `commit-message-spec`, `branch-naming`, `push-readiness-gate`, `pr-craft-guide` | Verifies Git login before commit/push; nudges agent to offer direct upload when host credentials exist; configurable commit/PR specs |
 | `docs-sync` | `contract-docs-sync` | Lightweight nudge at `strict+` when public API/CLI/schema contracts change without doc updates |
 
 ---

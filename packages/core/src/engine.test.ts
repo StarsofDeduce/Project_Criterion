@@ -1,15 +1,22 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import {
   addWaiver,
+  checkHookReentrancy,
   CriterionEngine,
   detectProjectStack,
   getCustomRulesFilePath,
   getPluginsDirPath,
+  HOOK_CHAIN_ENV,
+  HOOK_DEPTH_ENV,
+  isProcessAlive,
   matchGlob,
+  reapBadProcesses,
+  registerTrackedProcess,
   resolveEffectiveTier,
   type CriterionRule,
 } from './index.js';
@@ -343,5 +350,95 @@ describe('@criterion/core engine & policy resolver', () => {
     assert.ok(
       outcome.results.some((r) => r.ruleId === 'plugin/broken-rule' && r.skipReason === 'rule-error'),
     );
+  });
+
+  it('breaks hook re-entrancy recursion loops and session-level stop loops', async () => {
+    const depthCheck = checkHookReentrancy('git-hook', 'git_pre_commit', 1, {
+      [HOOK_DEPTH_ENV]: '1',
+    });
+    assert.equal(depthCheck.isLoop, true);
+
+    const cycleCheck = checkHookReentrancy('antigravity', 'pre_tool_use', 5, {
+      [HOOK_DEPTH_ENV]: '0',
+      [HOOK_CHAIN_ENV]: 'antigravity:pre_tool_use',
+    });
+    assert.equal(cycleCheck.isLoop, true);
+
+    const alwaysBlockRule: CriterionRule = {
+      id: 'test/always-block',
+      domain: 'verification',
+      title: 'Always block',
+      description: 'Test rule',
+      events: ['stop'],
+      minTier: 'chill',
+      defaultAction: 'block',
+      evaluate: () => ({ severity: 'error', summary: 'Blocked' }),
+    };
+
+    const engine = new CriterionEngine({
+      rules: [alwaysBlockRule],
+      configOverride: { tier: 'strict' },
+      recordTrace: false,
+    });
+
+    // Engine itself breaks repeated stop blocks within window even if continuationActive is omitted
+    const first = await engine.evaluate({
+      host: 'claude-code',
+      event: 'stop',
+      cwd: tmpWork,
+      sessionId: 'stop-loop-guard',
+      continuationActive: false,
+    });
+    assert.equal(first.overallAction, 'block');
+
+    const second = await engine.evaluate({
+      host: 'claude-code',
+      event: 'stop',
+      cwd: tmpWork,
+      sessionId: 'stop-loop-guard',
+      continuationActive: false,
+    });
+    assert.equal(second.overallAction, 'allow');
+  });
+
+  it('reaps and terminates hung/bad tracked child processes cleanly', async () => {
+    const sleeper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], {
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    assert.ok(sleeper.pid, 'expected sleeper child process PID');
+    const childPid = sleeper.pid;
+
+    try {
+      assert.equal(isProcessAlive(childPid), true);
+
+      // Register as a hung hook process that exceeded maxLifetimeMs
+      registerTrackedProcess({
+        pid: childPid,
+        ppid: process.pid,
+        kind: 'hook',
+        host: 'antigravity',
+        event: 'pre_tool_use',
+        sessionId: 'hung-sess',
+        repoRoot: tmpWork,
+        command: 'git fetch',
+        startedAt: Date.now() - 120_000,
+        maxLifetimeMs: 30_000,
+      });
+
+      const reaped = reapBadProcesses();
+      assert.equal(reaped.killed.length, 1);
+      assert.equal(reaped.killed[0]?.pid, childPid);
+
+      // Wait briefly for OS process table cleanup
+      await new Promise((r) => setTimeout(r, 150));
+      assert.equal(isProcessAlive(childPid), false);
+    } finally {
+      try {
+        sleeper.kill('SIGKILL');
+      } catch {
+        // already dead
+      }
+    }
   });
 });

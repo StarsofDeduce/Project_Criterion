@@ -1,4 +1,4 @@
-import type { CriterionRule } from '@criterion/core';
+import { detectExecutionLoop, type CriterionRule } from '@criterion/core';
 
 const DESTRUCTIVE_PATTERNS: Array<{ label: string; regex: RegExp; hardBlock: boolean }> = [
   { label: 'recursive delete of root/home/workspace', regex: /\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+(\/|~|\.|"\."|\*)(\s|$)/i, hardBlock: true },
@@ -29,6 +29,41 @@ const LOCKFILE_TO_MANIFEST: Record<string, string> = {
 };
 
 export const scopeGuardRules: CriterionRule[] = [
+  {
+    id: 'scope-guard/loop-detector',
+    domain: 'scope-guard',
+    title: 'Agent execution loop & blind retry breaker',
+    description:
+      '0-token sliding-window detector that breaks repeated identical failures, no-progress command retries, and A-B oscillation loops.',
+    events: ['pre_tool_use', 'stop', 'manual_check'],
+    minTier: 'chill',
+    defaultAction: 'block',
+    evaluate(ctx) {
+      const loop = detectExecutionLoop(ctx.session, ctx.event, {
+        repeatThreshold: ctx.config.loopRepeatThreshold,
+        windowSeconds: ctx.config.loopWindowSeconds,
+        now: ctx.now,
+      });
+      if (!loop.detected) return null;
+
+      const action =
+        ctx.event.event === 'pre_tool_use'
+          ? loop.kind === 'repeated-failure' || loop.kind === 'oscillation'
+            ? 'block'
+            : 'ask'
+          : 'nudge';
+
+      return {
+        action,
+        severity: action === 'nudge' ? 'warn' : 'error',
+        summary: loop.summary ?? 'Execution loop detected.',
+        detail: loop.detail,
+        suggestion:
+          'Stop retrying the same failing action blindly: inspect root cause, edit code/config first, cancel hung processes (`criterion kill-bad`), or ask the user.',
+        fingerprint: `loop:${loop.kind}:${loop.fingerprint}`,
+      };
+    },
+  },
   {
     id: 'scope-guard/destructive-command',
     domain: 'scope-guard',

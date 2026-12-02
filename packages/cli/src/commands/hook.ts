@@ -4,7 +4,13 @@ import {
   gitHooksAdapter,
   type HostAdapter,
 } from '@criterion/adapters';
-import { CriterionEngine } from '@criterion/core';
+import {
+  checkHookReentrancy,
+  CriterionEngine,
+  loadConfig,
+  registerTrackedProcess,
+  unregisterTrackedProcess,
+} from '@criterion/core';
 import { getBuiltinRules } from '@criterion/rules';
 
 async function readStdinAll(): Promise<string> {
@@ -40,24 +46,62 @@ export async function runHookCommand(args: string[]): Promise<number> {
   }
 
   const adapter = getAdapter(host);
+
+  // Fast-path re-entrancy guard before doing any heavy I/O
+  const preConfig = loadConfig(process.cwd());
+  const reentrancy = checkHookReentrancy(adapter.name, eventArg, preConfig.maxHookDepth);
+  if (reentrancy.isLoop) {
+    if (adapter.name === 'antigravity') {
+      const isPreTool = eventArg.toLowerCase().includes('pre');
+      process.stdout.write(isPreTool ? '{"decision":"allow"}\n' : '{}\n');
+    } else if (adapter.name === 'claude-code') {
+      process.stdout.write('{}\n');
+    }
+    return 0;
+  }
+
   const stdinRaw = host === 'git' || host === 'git-hook' ? '' : await readStdinAll();
   const event = adapter.normalizeEvent(eventArg, stdinRaw, rest);
 
-  const engine = new CriterionEngine({
-    rules: getBuiltinRules(),
-    persistState: true,
-    recordTrace: true,
+  registerTrackedProcess({
+    pid: process.pid,
+    ppid: process.ppid,
+    kind: 'hook',
+    host: adapter.name,
+    event: event.event,
+    sessionId: event.sessionId,
+    repoRoot: event.cwd,
+    command: event.command?.slice(0, 120),
+    maxLifetimeMs: preConfig.hookMaxLifetimeMs,
   });
 
-  const outcome = await engine.evaluate(event);
-  const formatted = adapter.formatOutput(event, outcome);
+  const cleanup = () => unregisterTrackedProcess(process.pid);
+  process.once('SIGINT', cleanup);
+  process.once('SIGTERM', cleanup);
 
-  if (formatted.stdout) {
-    process.stdout.write(formatted.stdout.endsWith('\n') ? formatted.stdout : `${formatted.stdout}\n`);
-  }
-  if (formatted.stderr) {
-    process.stderr.write(formatted.stderr.endsWith('\n') ? formatted.stderr : `${formatted.stderr}\n`);
-  }
+  try {
+    const engine = new CriterionEngine({
+      rules: getBuiltinRules(),
+      persistState: true,
+      recordTrace: true,
+    });
 
-  return formatted.exitCode;
+    const outcome = await engine.evaluate(event);
+    const formatted = adapter.formatOutput(event, outcome);
+
+    if (formatted.stdout) {
+      process.stdout.write(
+        formatted.stdout.endsWith('\n') ? formatted.stdout : `${formatted.stdout}\n`,
+      );
+    }
+    if (formatted.stderr) {
+      process.stderr.write(
+        formatted.stderr.endsWith('\n') ? formatted.stderr : `${formatted.stderr}\n`,
+      );
+    }
+
+    return formatted.exitCode;
+  } finally {
+    cleanup();
+  }
 }

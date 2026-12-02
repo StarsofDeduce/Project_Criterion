@@ -35,6 +35,11 @@ export const DEFAULT_CONFIG: CriterionConfig = {
   fetchRemoteOnSessionStart: true,
   fetchTtlSeconds: 600,
   fetchTimeoutMs: 2500,
+  maxHookDepth: 1,
+  loopRepeatThreshold: 3,
+  loopWindowSeconds: 180,
+  autoReapBadProcesses: true,
+  hookMaxLifetimeMs: 30_000,
   protectedBranches: ['main', 'master', 'production', 'prod', 'release/*'],
   branchNamePattern:
     '^(main|master|develop|dev|(feat|fix|docs|style|refactor|perf|test|build|ci|chore|hotfix|release|wip|spike|exp)/[a-z0-9._-]+)$',

@@ -80,7 +80,7 @@ criterion --help
 # 1. 查看环境识别与配置生效状态
 node packages/cli/dist/bin.js status
 
-# 2. 验证全部规则已注册（应显示 19 built-in）
+# 2. 验证全部规则已注册（应显示 21 built-in）
 node packages/cli/dist/bin.js rules
 
 # 3. 模拟 Antigravity PreToolUse 拦截空洞 commit message（应返回 decision: "deny"）

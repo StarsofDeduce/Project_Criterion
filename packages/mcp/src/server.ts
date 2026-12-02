@@ -9,10 +9,12 @@ import {
   findRepoRoot,
   getGlobalConfigPath,
   getProjectOverridePath,
+  listTrackedProcesses,
   listWaivers,
   loadAllCustomRules,
   loadConfig,
   readRecentTraces,
+  reapBadProcesses,
   resolveEffectiveTier,
   revokeWaiver,
   saveConfigLayer,
@@ -101,9 +103,14 @@ const MCP_TOOLS = [
             'toggle_rule',
             'add_waiver',
             'revoke_waiver',
+            'reap_bad_processes',
           ],
         },
         cwd: { type: 'string' },
+        killAll: {
+          type: 'boolean',
+          description: 'For reap_bad_processes: cancel all active tracked Criterion processes, not only hung/duplicate ones.',
+        },
         projectScope: {
           type: 'boolean',
           description: 'If true, store override for current repo only (in ~/.criterion/projects) instead of globally.',
@@ -168,6 +175,7 @@ export async function handleMcpToolCall(
       domains: config.domains,
       ruleOverrides: config.rules,
       activeWaivers: listWaivers(),
+      trackedProcessesCount: listTrackedProcesses().length,
       recentTraces: readRecentTraces(traceLimit),
     };
     return {
@@ -328,6 +336,13 @@ export async function handleMcpToolCall(
       const count = revokeWaiver(target);
       return {
         content: [{ type: 'text', text: `Revoked ${count} waiver(s) matching '${target}'.` }],
+      };
+    }
+
+    if (action === 'reap_bad_processes') {
+      const result = reapBadProcesses({ killAll: Boolean(args.killAll) });
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
       };
     }
 

@@ -96,6 +96,11 @@ export interface CriterionConfig {
   fetchRemoteOnSessionStart: boolean;
   fetchTtlSeconds: number;
   fetchTimeoutMs: number;
+  maxHookDepth: number;
+  loopRepeatThreshold: number;
+  loopWindowSeconds: number;
+  autoReapBadProcesses: boolean;
+  hookMaxLifetimeMs: number;
   protectedBranches: string[];
   branchNamePattern: string;
   sensitivePathPatterns: string[];
@@ -120,6 +125,11 @@ export type PartialCriterionConfig = {
   fetchRemoteOnSessionStart?: boolean;
   fetchTtlSeconds?: number;
   fetchTimeoutMs?: number;
+  maxHookDepth?: number;
+  loopRepeatThreshold?: number;
+  loopWindowSeconds?: number;
+  autoReapBadProcesses?: boolean;
+  hookMaxLifetimeMs?: number;
   protectedBranches?: string[];
   branchNamePattern?: string;
   sensitivePathPatterns?: string[];
@@ -184,11 +194,69 @@ export interface RiskProfile {
   changedLines: number;
 }
 
+export interface GitAuthStatus {
+  checkedAt: number;
+  userName: string | null;
+  userEmail: string | null;
+  hasUserIdentity: boolean;
+  credentialHelper: string | null;
+  hasSshKey: boolean;
+  ghAuthenticated: boolean;
+  ghAccount: string | null;
+  ghScopes: string[];
+  hasRemoteAuth: boolean;
+}
+
 export interface VerificationRecord {
   kind: 'test' | 'lint' | 'typecheck' | 'build';
   command: string;
   ok: boolean;
   timestamp: number;
+}
+
+export interface TrackedProcess {
+  pid: number;
+  ppid: number;
+  kind: 'hook' | 'subprocess' | 'mcp';
+  host?: string;
+  event?: string;
+  sessionId?: string;
+  repoRoot?: string;
+  command?: string;
+  startedAt: number;
+  maxLifetimeMs: number;
+}
+
+export interface ReapResult {
+  inspected: number;
+  prunedStale: number;
+  killed: Array<{ pid: number; reason: string; label: string }>;
+  remaining: TrackedProcess[];
+}
+
+export interface LoopActionRecord {
+  toolName: string;
+  fingerprint: string;
+  command?: string;
+  isEdit: boolean;
+  ok: boolean;
+  timestamp: number;
+}
+
+export interface LoopDetectionResult {
+  detected: boolean;
+  kind?: 'repeated-failure' | 'repeated-command' | 'oscillation';
+  count?: number;
+  fingerprint?: string;
+  summary?: string;
+  detail?: string;
+}
+
+export interface ReentrancyCheckResult {
+  isLoop: boolean;
+  depth: number;
+  chain: string[];
+  reason?: string;
 }
 
 export interface SessionState {
@@ -197,8 +265,11 @@ export interface SessionState {
   createdAt: number;
   updatedAt: number;
   lastRemoteFetchAt: number;
+  gitAuthCache?: GitAuthStatus;
   editedFiles: string[];
   verificationRuns: VerificationRecord[];
+  recentActions: LoopActionRecord[];
+  stopBlockTimestamps: number[];
   notifiedRules: Record<string, { fingerprint: string; timestamp: number }>;
   awakenedSkills: string[];
 }
@@ -222,6 +293,7 @@ export interface EvaluationContext {
   stage: DevStage;
   stageSource: 'manual' | 'auto' | 'path-policy';
   git: GitSnapshot;
+  gitAuth: GitAuthStatus;
   stack: ProjectStack;
   risk: RiskProfile;
   session: SessionState;

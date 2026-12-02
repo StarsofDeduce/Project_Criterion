@@ -24,6 +24,10 @@ export function loadSession(sessionId: string, repoRoot: string, now = Date.now(
           repoRoot: repoRoot || parsed.repoRoot,
           editedFiles: Array.isArray(parsed.editedFiles) ? parsed.editedFiles : [],
           verificationRuns: Array.isArray(parsed.verificationRuns) ? parsed.verificationRuns : [],
+          recentActions: Array.isArray(parsed.recentActions) ? parsed.recentActions : [],
+          stopBlockTimestamps: Array.isArray(parsed.stopBlockTimestamps)
+            ? parsed.stopBlockTimestamps
+            : [],
           notifiedRules: parsed.notifiedRules ?? {},
           awakenedSkills: Array.isArray(parsed.awakenedSkills) ? parsed.awakenedSkills : [],
         };
@@ -41,6 +45,8 @@ export function loadSession(sessionId: string, repoRoot: string, now = Date.now(
     lastRemoteFetchAt: 0,
     editedFiles: [],
     verificationRuns: [],
+    recentActions: [],
+    stopBlockTimestamps: [],
     notifiedRules: {},
     awakenedSkills: [],
   };

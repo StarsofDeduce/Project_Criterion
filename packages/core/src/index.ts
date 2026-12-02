@@ -8,5 +8,7 @@ export * from './detector.js';
 export * from './session.js';
 export * from './waiver.js';
 export * from './trace.js';
+export * from './process-guard.js';
+export * from './loop-guard.js';
 export * from './plugins.js';
 export * from './engine.js';

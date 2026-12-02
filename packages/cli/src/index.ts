@@ -2,6 +2,8 @@ import { startMcpStdioServer } from '@criterion/mcp';
 import {
   runCheckCommand,
   runInitRuleCommand,
+  runKillBadCommand,
+  runProcsCommand,
   runRulesCommand,
   runStageCommand,
   runStatusCommand,
@@ -29,6 +31,8 @@ Usage:
   criterion waive <rule-id> --reason "<why>" [--scope once|branch|project|global] [--ttl <min>]
   criterion waive --list | --revoke <id|rule-id>
   criterion trace [--limit 20]
+  criterion ps [--json]
+  criterion kill-bad [--all] [--json]
   criterion install <antigravity|claude-code|git|all> [--global-git] [--no-mcp]
   criterion uninstall <antigravity|claude-code|git|all> [--global-git]
   criterion hook <antigravity|claude-code|git> <event> [args...]
@@ -68,6 +72,11 @@ export async function runCli(argv: string[]): Promise<number> {
       return runWaiveCommand(rest);
     case 'trace':
       return runTraceCommand(rest);
+    case 'ps':
+    case 'procs':
+      return runProcsCommand(rest);
+    case 'kill-bad':
+      return runKillBadCommand(rest);
     case 'install':
       return runInstallCommand(rest, false);
     case 'uninstall':

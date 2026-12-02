@@ -4,13 +4,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { CriterionEngine } from '@criterion/core';
-import { getBuiltinRules } from './index.js';
+import { CriterionEngine, DEFAULT_CONFIG, type EvaluationContext } from '@criterion/core';
+import { getBuiltinRules, getRuleById } from './index.js';
 
 function git(cwd: string, args: string[]): string {
-  return execFileSync('git', args, {
+  return execFileSync('git', ['-c', 'core.hooksPath=__no_hooks__', ...args], {
     cwd,
     encoding: 'utf8',
+    env: { ...process.env, CRITERION_TIER: 'off', CRITERION_SKIP_GH_AUTH: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   }).trim();
@@ -52,10 +53,12 @@ describe('@criterion/rules end-to-end scenarios', () => {
   let peerDir: string;
   let baseDir: string;
   const origHome = process.env.CRITERION_HOME;
+  const origSkipGh = process.env.CRITERION_SKIP_GH_AUTH;
 
   beforeEach(() => {
     tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'criterion-rules-home-'));
     process.env.CRITERION_HOME = tmpHome;
+    process.env.CRITERION_SKIP_GH_AUTH = '1';
     const setup = initTempGitRepo();
     repoDir = setup.repoDir;
     peerDir = setup.peerDir;
@@ -65,6 +68,8 @@ describe('@criterion/rules end-to-end scenarios', () => {
   afterEach(() => {
     if (origHome === undefined) delete process.env.CRITERION_HOME;
     else process.env.CRITERION_HOME = origHome;
+    if (origSkipGh === undefined) delete process.env.CRITERION_SKIP_GH_AUTH;
+    else process.env.CRITERION_SKIP_GH_AUTH = origSkipGh;
     fs.rmSync(tmpHome, { recursive: true, force: true });
     fs.rmSync(baseDir, { recursive: true, force: true });
   });
@@ -412,5 +417,195 @@ describe('@criterion/rules end-to-end scenarios', () => {
       pushCheck.activeFindings.some((f) => f.ruleId === 'delivery/branch-naming'),
       'expected branch naming nudge on non-standard branch',
     );
+  });
+
+  it('checks git login before commit/push and prompts agent to offer direct upload when credentials exist', async () => {
+    const rule = getRuleById('delivery/git-auth-and-upload');
+    assert.ok(rule, 'delivery/git-auth-and-upload rule should be registered');
+
+    const baseCtx: EvaluationContext = {
+      event: {
+        host: 'antigravity',
+        event: 'pre_tool_use',
+        cwd: repoDir,
+        sessionId: 'auth-test',
+        command: 'git commit -m "feat: add auth check"',
+      },
+      config: DEFAULT_CONFIG,
+      effectiveTier: 'standard',
+      stage: 'deliver',
+      stageSource: 'auto',
+      git: {
+        isRepo: true,
+        repoRoot: repoDir,
+        branch: 'feat/auth',
+        upstream: 'origin/feat/auth',
+        hasRemote: true,
+        ahead: 2,
+        behind: 0,
+        diverged: false,
+        isProtectedBranch: false,
+        dirtyFiles: [],
+        stagedFiles: [],
+        untrackedFiles: [],
+        changedFiles: [],
+        addedLines: 0,
+        deletedLines: 0,
+        commitCount: 5,
+        remoteChecked: true,
+      },
+      gitAuth: {
+        checkedAt: Date.now(),
+        userName: null,
+        userEmail: null,
+        hasUserIdentity: false,
+        credentialHelper: null,
+        hasSshKey: false,
+        ghAuthenticated: false,
+        ghAccount: null,
+        ghScopes: [],
+        hasRemoteAuth: false,
+      },
+      stack: {
+        languages: ['typescript'],
+        frameworks: [],
+        packageManager: 'npm',
+        isMonorepo: false,
+        suggestedVerifyCommands: ['npm test'],
+      },
+      risk: {
+        level: 'low',
+        score: 0,
+        reasons: [],
+        sensitiveFiles: [],
+        contractFiles: [],
+        dependencyFiles: [],
+        touchedModules: [],
+        changedLines: 0,
+      },
+      session: {
+        sessionId: 'auth-test',
+        repoRoot: repoDir,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        lastRemoteFetchAt: 0,
+        editedFiles: [],
+        verificationRuns: [],
+        recentActions: [],
+        stopBlockTimestamps: [],
+        notifiedRules: {},
+        awakenedSkills: [],
+      },
+      matchedPathPolicies: [],
+      now: Date.now(),
+    };
+
+    // 1. Missing git user identity blocks commit
+    const noId = await rule.evaluate(baseCtx);
+    assert.equal(noId?.action, 'block');
+    assert.ok(noId?.summary.includes('user.name'));
+
+    // 2. Missing remote auth before git push triggers ask
+    const noPushAuth = await rule.evaluate({
+      ...baseCtx,
+      event: { ...baseCtx.event, command: 'git push origin feat/auth' },
+      gitAuth: { ...baseCtx.gitAuth, userName: 'Dev', userEmail: 'd@e.com', hasUserIdentity: true },
+    });
+    assert.equal(noPushAuth?.action, 'ask');
+
+    // 3. Logged-in host with unpushed commits on stop nudges agent to ask user about direct upload
+    const offerUpload = await rule.evaluate({
+      ...baseCtx,
+      event: { ...baseCtx.event, event: 'stop', command: undefined },
+      gitAuth: {
+        ...baseCtx.gitAuth,
+        userName: 'Dev',
+        userEmail: 'd@e.com',
+        hasUserIdentity: true,
+        ghAuthenticated: true,
+        ghAccount: 'StarsofDeduce',
+        ghScopes: ['repo'],
+        hasRemoteAuth: true,
+      },
+    });
+    assert.equal(offerUpload?.action, 'nudge');
+    assert.ok(offerUpload?.summary.includes('StarsofDeduce'));
+    assert.ok(offerUpload?.summary.includes('ask the user'));
+
+    // 4. Workflow file push without workflow scope nudges to refresh gh scope
+    const missingWorkflowScope = await rule.evaluate({
+      ...baseCtx,
+      event: { ...baseCtx.event, event: 'git_pre_push', command: undefined },
+      git: { ...baseCtx.git, changedFiles: ['.github/workflows/ci.yml'] },
+      gitAuth: {
+        ...baseCtx.gitAuth,
+        userName: 'Dev',
+        userEmail: 'd@e.com',
+        hasUserIdentity: true,
+        ghAuthenticated: true,
+        ghAccount: 'StarsofDeduce',
+        ghScopes: ['repo'],
+        hasRemoteAuth: true,
+      },
+    });
+    assert.equal(missingWorkflowScope?.action, 'nudge');
+    assert.ok(missingWorkflowScope?.summary.includes('workflow'));
+  });
+
+  it('detects and blocks blind retry loops and resets after a real file edit', async () => {
+    const engine = new CriterionEngine({
+      rules: getBuiltinRules(),
+      configOverride: { tier: 'chill', loopRepeatThreshold: 3 },
+      recordTrace: false,
+    });
+
+    const sessId = 'loop-detect-sess';
+    // Simulate 3 consecutive failing `npm test` runs with no edits
+    for (let i = 0; i < 3; i++) {
+      await engine.evaluate({
+        host: 'antigravity',
+        event: 'post_tool_use',
+        cwd: repoDir,
+        sessionId: sessId,
+        toolName: 'run_command',
+        command: 'npm test',
+        toolError: 'exit status 1',
+      });
+    }
+
+    // 4th identical retry before any edit -> blocked!
+    const blockedRetry = await engine.evaluate({
+      host: 'antigravity',
+      event: 'pre_tool_use',
+      cwd: repoDir,
+      sessionId: sessId,
+      toolName: 'run_command',
+      command: 'npm test',
+    });
+    assert.equal(blockedRetry.overallAction, 'block');
+    assert.ok(
+      blockedRetry.activeFindings.some((f) => f.ruleId === 'scope-guard/loop-detector'),
+      'expected scope-guard/loop-detector to block repeated blind failures',
+    );
+
+    // After making an actual file edit, retrying `npm test` is allowed again!
+    await engine.evaluate({
+      host: 'antigravity',
+      event: 'post_tool_use',
+      cwd: repoDir,
+      sessionId: sessId,
+      toolName: 'edit_file',
+      filePaths: ['src/fix.ts'],
+    });
+
+    const allowedAfterEdit = await engine.evaluate({
+      host: 'antigravity',
+      event: 'pre_tool_use',
+      cwd: repoDir,
+      sessionId: sessId,
+      toolName: 'run_command',
+      command: 'npm test',
+    });
+    assert.equal(allowedAfterEdit.overallAction, 'allow');
   });
 });

@@ -1,8 +1,15 @@
 import { loadConfig, mergeConfig } from './config.js';
 import { assessRisk, detectStage } from './detector.js';
-import { collectGitSnapshot, fetchRemoteIfDue, findRepoRoot } from './git.js';
+import { collectGitSnapshot, fetchRemoteIfDue, findRepoRoot, inspectGitAuth } from './git.js';
+import {
+  checkHookReentrancy,
+  hasRecentStopLoop,
+  recordLoopAction,
+  recordStopBlock,
+} from './loop-guard.js';
 import { filterOutIgnoredPaths, matchesAnyGlob } from './matcher.js';
 import { loadAllCustomRules } from './plugins.js';
+import { reapBadProcesses } from './process-guard.js';
 import {
   resolveEffectiveTier,
   riskMeetsMinimum,
@@ -140,10 +147,58 @@ export class CriterionEngine {
     const loaded = loadConfig(repoRoot);
     const config = this.configOverride ? mergeConfig(loaded, this.configOverride) : loaded;
 
+    // 1. Process-level re-entrancy / recursion loop breaker
+    const reentrancy = checkHookReentrancy(event.host, event.event, config.maxHookDepth);
+    if (reentrancy.isLoop) {
+      const durationMs = Math.max(1, Math.round(performance.now() - started));
+      return {
+        host: event.host,
+        event: event.event,
+        cwd: event.cwd,
+        repoRoot,
+        effectiveTier: 'off',
+        configuredTier: config.tier,
+        stage: 'implement',
+        stageSource: 'auto',
+        stack: {
+          languages: [],
+          frameworks: [],
+          packageManager: null,
+          isMonorepo: false,
+          suggestedVerifyCommands: [],
+        },
+        risk: {
+          level: 'low',
+          score: 0,
+          reasons: [],
+          sensitiveFiles: [],
+          contractFiles: [],
+          dependencyFiles: [],
+          touchedModules: [],
+          changedLines: 0,
+        },
+        matchedPathPolicies: [],
+        overallAction: 'allow',
+        results: [],
+        activeFindings: [],
+        awakenedSkills: [],
+        injectedGuidance: '',
+        traceLine: `[Criterion] loop-reentrancy-broken (${reentrancy.reason}) (${durationMs}ms)`,
+        estimatedTokensSaved: 0,
+        durationMs,
+      };
+    }
+
+    // 2. Automatically reap hung/duplicate bad Criterion processes
+    if (config.autoReapBadProcesses && this.persistState && event.event !== 'post_tool_use') {
+      reapBadProcesses({ now });
+    }
+
     const session = loadSession(event.sessionId, repoRoot, now);
 
     if (event.event === 'post_tool_use') {
       recordPostToolActivity(session, event, now);
+      recordLoopAction(session, event, now);
     }
 
     let remoteChecked = false;
@@ -171,6 +226,29 @@ export class CriterionEngine {
     }
 
     const git = collectGitSnapshot(event.cwd, config, { remoteChecked });
+    const needsAuthCheck =
+      event.event === 'git_pre_commit' ||
+      event.event === 'git_pre_push' ||
+      event.event === 'stop' ||
+      event.event === 'manual_check' ||
+      (event.event === 'pre_tool_use' && /\b(git\s+(commit|push)|gh\s+repo\s+create)\b/i.test(event.command ?? ''));
+    const gitAuth = needsAuthCheck
+      ? inspectGitAuth(event.cwd, session.gitAuthCache, config.fetchTtlSeconds, now)
+      : (session.gitAuthCache ?? {
+          checkedAt: 0,
+          userName: null,
+          userEmail: null,
+          hasUserIdentity: true,
+          credentialHelper: null,
+          hasSshKey: false,
+          ghAuthenticated: false,
+          ghAccount: null,
+          ghScopes: [],
+          hasRemoteAuth: false,
+        });
+    if (needsAuthCheck) {
+      session.gitAuthCache = gitAuth;
+    }
     const stack = detectProjectStack(git.repoRoot);
     const detected = detectStage(event, git, config);
     const risk = assessRisk(event, git, config);
@@ -233,6 +311,7 @@ export class CriterionEngine {
       stage,
       stageSource,
       git,
+      gitAuth,
       stack,
       risk,
       session,
@@ -246,7 +325,9 @@ export class CriterionEngine {
     let overallAction: EvaluationOutcome['overallAction'] = 'allow';
     let estimatedTokensSaved = 0;
 
-    const skipForContinuation = event.event === 'stop' && Boolean(event.continuationActive);
+    const skipForContinuation =
+      event.event === 'stop' &&
+      (Boolean(event.continuationActive) || hasRecentStopLoop(session, 90, 1, now));
 
     if (effectiveTier !== 'off' && !skipForContinuation) {
       let nudgeCount = 0;
@@ -472,6 +553,13 @@ export class CriterionEngine {
           }
         }
       }
+    }
+
+    if (
+      event.event === 'stop' &&
+      (overallAction === 'block' || awakenedSkills.length > 0)
+    ) {
+      recordStopBlock(session, now);
     }
 
     if (this.persistState) {

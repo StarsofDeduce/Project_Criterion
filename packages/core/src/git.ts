@@ -1,20 +1,18 @@
-import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import type { CriterionConfig, GitSnapshot } from './types.js';
+import { getCriterionHomeDir } from './config.js';
+import { buildChildGuardEnv } from './loop-guard.js';
+import { runSafeSubprocess } from './process-guard.js';
+import type { CriterionConfig, GitAuthStatus, GitSnapshot } from './types.js';
 
 function runGit(cwd: string, args: string[], timeoutMs = 2000): { ok: boolean; stdout: string } {
-  try {
-    const stdout = execFileSync('git', args, {
-      cwd,
-      timeout: timeoutMs,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      encoding: 'utf8',
-      windowsHide: true,
-    });
-    return { ok: true, stdout: stdout.trimEnd() };
-  } catch {
-    return { ok: false, stdout: '' };
-  }
+  const res = runSafeSubprocess('git', ['-c', 'core.hooksPath=__criterion_noop__', ...args], {
+    cwd,
+    timeoutMs,
+    env: buildChildGuardEnv('core', 'git-internal', { disableNestedChecks: true }),
+  });
+  return { ok: res.ok, stdout: res.stdout };
 }
 
 export function matchesBranchPattern(branch: string, patterns: string[]): boolean {
@@ -72,6 +70,109 @@ export function readCombinedDiff(repoRoot: string, maxBytes = 120_000): string {
   const working = readWorkingDiff(repoRoot, Math.floor(maxBytes / 2));
   if (staged && working) return `${staged}\n${working}`;
   return staged || working;
+}
+
+interface GhCachePayload {
+  checkedAt: number;
+  ghAuthenticated: boolean;
+  ghAccount: string | null;
+  ghScopes: string[];
+}
+
+function readHostGhCache(ttlSeconds: number, now: number): GhCachePayload | null {
+  try {
+    const cacheFile = path.join(getCriterionHomeDir(), 'gh-auth-cache.json');
+    if (!fs.existsSync(cacheFile)) return null;
+    const parsed = JSON.parse(fs.readFileSync(cacheFile, 'utf8')) as GhCachePayload;
+    if (parsed && typeof parsed.checkedAt === 'number' && now - parsed.checkedAt < ttlSeconds * 1000) {
+      return parsed;
+    }
+  } catch {
+    // ignore corrupt cache
+  }
+  return null;
+}
+
+function writeHostGhCache(payload: GhCachePayload): void {
+  try {
+    const cacheFile = path.join(getCriterionHomeDir(), 'gh-auth-cache.json');
+    fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+    fs.writeFileSync(cacheFile, JSON.stringify(payload), 'utf8');
+  } catch {
+    // never fail on cache write
+  }
+}
+
+export function inspectGitAuth(
+  cwd: string,
+  cached?: GitAuthStatus,
+  ttlSeconds = 600,
+  now = Date.now(),
+): GitAuthStatus {
+  if (cached && now - cached.checkedAt < ttlSeconds * 1000) {
+    return cached;
+  }
+
+  const nameRes = runGit(cwd, ['config', 'user.name'], 1000);
+  const emailRes = runGit(cwd, ['config', 'user.email'], 1000);
+  const helperRes = runGit(cwd, ['config', 'credential.helper'], 1000);
+
+  const userName = nameRes.ok && nameRes.stdout.trim() ? nameRes.stdout.trim() : null;
+  const userEmail = emailRes.ok && emailRes.stdout.trim() ? emailRes.stdout.trim() : null;
+  const credentialHelper = helperRes.ok && helperRes.stdout.trim() ? helperRes.stdout.trim() : null;
+
+  const sshDir = path.join(os.homedir(), '.ssh');
+  const hasSshKey = ['id_ed25519', 'id_rsa', 'id_ecdsa'].some((k) =>
+    fs.existsSync(path.join(sshDir, k)),
+  );
+
+  let ghAuthenticated = false;
+  let ghAccount: string | null = null;
+  let ghScopes: string[] = [];
+
+  if (process.env.CRITERION_SKIP_GH_AUTH !== '1') {
+    const hostCached = readHostGhCache(ttlSeconds, now);
+    if (hostCached) {
+      ghAuthenticated = hostCached.ghAuthenticated;
+      ghAccount = hostCached.ghAccount;
+      ghScopes = hostCached.ghScopes;
+    } else {
+      const ghRes = runSafeSubprocess('gh', ['auth', 'status'], {
+        cwd,
+        timeoutMs: 1500,
+        env: buildChildGuardEnv('core', 'gh-auth', { disableNestedChecks: true }),
+      });
+      if (ghRes.ok) {
+        const combined = `${ghRes.stdout}\n${ghRes.stderr}`;
+        ghAuthenticated = true;
+        const acctMatch = combined.match(/Logged in to [^\s]+ account ([^\s(]+)/i);
+        if (acctMatch?.[1]) {
+          ghAccount = acctMatch[1].trim();
+        }
+        const scopesMatch = combined.match(/Token scopes:\s*(.+)/i);
+        if (scopesMatch?.[1]) {
+          for (const raw of scopesMatch[1].split(',')) {
+            const cleaned = raw.replace(/['"\s]/g, '').trim();
+            if (cleaned) ghScopes.push(cleaned);
+          }
+        }
+      }
+      writeHostGhCache({ checkedAt: now, ghAuthenticated, ghAccount, ghScopes });
+    }
+  }
+
+  return {
+    checkedAt: now,
+    userName,
+    userEmail,
+    hasUserIdentity: Boolean(userName && userEmail),
+    credentialHelper,
+    hasSshKey,
+    ghAuthenticated,
+    ghAccount,
+    ghScopes,
+    hasRemoteAuth: Boolean(ghAuthenticated || credentialHelper || hasSshKey),
+  };
 }
 
 export function collectGitSnapshot(

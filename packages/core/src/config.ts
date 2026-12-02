@@ -86,6 +86,13 @@ export function mergeConfig(
     }
     if (layer.fetchTtlSeconds !== undefined) out.fetchTtlSeconds = layer.fetchTtlSeconds;
     if (layer.fetchTimeoutMs !== undefined) out.fetchTimeoutMs = layer.fetchTimeoutMs;
+    if (layer.maxHookDepth !== undefined) out.maxHookDepth = layer.maxHookDepth;
+    if (layer.loopRepeatThreshold !== undefined) out.loopRepeatThreshold = layer.loopRepeatThreshold;
+    if (layer.loopWindowSeconds !== undefined) out.loopWindowSeconds = layer.loopWindowSeconds;
+    if (layer.autoReapBadProcesses !== undefined) {
+      out.autoReapBadProcesses = layer.autoReapBadProcesses;
+    }
+    if (layer.hookMaxLifetimeMs !== undefined) out.hookMaxLifetimeMs = layer.hookMaxLifetimeMs;
     if (layer.protectedBranches !== undefined) {
       out.protectedBranches = [...layer.protectedBranches];
     }

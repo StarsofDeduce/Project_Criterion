@@ -47,7 +47,7 @@ Host Adapters (Antigravity Hooks | Claude Code Hooks | Git Hooks | Minimal MCP)
 ## 核心特性
 
 - **6 档强度 + 自适应升降档**：`off` / `chill` / `standard` / `strict` / `paranoid` / `auto`（默认 `auto` 随 `prototype -> implement -> deliver -> release` 与风险分自动调档）。
-- **6 大规范域 · 19 条内置规则**：覆盖远端同步、保护分支、敏感产物、破坏性命令、范围漂移、大 Diff 拆分、依赖与 Lockfile、多语言代码卫生、测试验证闭环、多语言安全审计、可定制 Commit/PR 规范、分支命名与契约文档同步。
+- **6 大规范域 · 21 条内置规则**：覆盖远端同步、保护分支、敏感产物、**回环检测与坏进程自动取消**、破坏性命令、范围漂移、大 Diff 拆分、依赖与 Lockfile、多语言代码卫生、测试验证闭环、多语言安全审计、Git 登录凭据检查与主动询问上传、可定制 Commit/PR 规范、分支命名与契约文档同步。
 - **路径级策略（`pathPolicies` + `ignorePaths`）**：对核心目录（如 `src/payments/**`）动态升至 `paranoid`，对实验目录（如 `experiments/**`）自动降档或跳过。
 - **技术栈自动探测**：自动识别 JS/TS、Python、Go、Rust、Java 项目及包管理器，在拦截未验证交付时直接给出当前仓库的精确验证命令（如 `npm run typecheck && npm test` / `pytest` / `cargo test`）。
 - **个人优先零污染**：全部配置、单仓库覆写、会话缓存、豁免与审计日志均隔离在 `~/.criterion/`，**绝不污染你的项目 Git 工作区**。
@@ -95,7 +95,7 @@ npm link -w @criterion/cli
 # ① 查看识别到的技术栈、推荐验证命令、阶段与挡位
 node packages/cli/dist/bin.js status
 
-# ② 确认 19 条内置规则与自定义规则均已加载
+# ② 确认 21 条内置规则与自定义规则均已加载
 node packages/cli/dist/bin.js rules
 
 # ③ 烟测 Hook 拦截空洞提交信息（应返回 decision: "deny"）
@@ -137,10 +137,12 @@ criterion toggle security/targeted-audit-skill off --project
 criterion waive verification/verify-before-stop --reason "docs only" --scope once
 criterion waive --list
 
-# 生成自定义规则模板 & 查看决策日志与估算节省的 Token
+# 生成自定义规则模板、查看决策日志 & 清理卡死/重复坏进程
 criterion init-rule no-prod-curl --declarative
 criterion init-rule my-custom-guard --plugin
 criterion trace --limit 20
+criterion ps
+criterion kill-bad
 ```
 
 ### 路径级策略配置示例（`~/.criterion/config.yaml`）
@@ -160,15 +162,15 @@ pathPolicies:
 
 ---
 
-## 内置 6 大规范域（19 条规则）
+## 内置 6 大规范域（21 条规则）
 
 | 域 | 内置规则 | 核心能力与省 Token 策略 |
 | :--- | :--- | :--- |
 | `git-sync` | `remote-sync`, `protected-branch`, `forbidden-artifacts` | TTL 缓存 + 短超时 fetch；会话启动轻提醒，落后远端时 `git push` 硬阻断；拦截 `.env`/私钥入库 |
-| `scope-guard` | `destructive-command`, `scope-drift`, `large-diff-chunking`, `dependency-change`, `orphan-lockfile-edit` | `chill` 挡即拦截高危删除/强推；跨模块漂移或超大 Diff 才唤醒 `criterion-scope-review` |
+| `scope-guard` | `loop-detector`, `destructive-command`, `scope-drift`, `large-diff-chunking`, `dependency-change`, `orphan-lockfile-edit` | 0-Token 钩子重入回环熔断 + Agent 连续失败/震荡死循环打断 + 卡死坏进程自动强杀；高危命令与大范围漂移守卫 |
 | `verification` | `verify-before-stop`, `code-hygiene`, `test-coverage-nudge` | 基于 `PostToolUse` 0-Token 记录与技术栈识别实现精准验证闭环；覆盖 JS/TS/Python/Go/Rust 残留扫描 |
 | `security` | `secrets-scan`, `dangerous-patterns`, `targeted-audit-skill` | L1 密钥与多语言高危 sink 本地秒检；L3 语义审计仅在 `deliver/release` + 高风险路径唤醒 `criterion-security-audit` |
-| `delivery` | `commit-message-spec`, `branch-naming`, `push-readiness-gate`, `pr-craft-guide` | 可配置 Commit 规范与语言；发布阶段唤醒 `criterion-release-gate`；按个人 PR 模板唤醒 `criterion-pr-craft` |
+| `delivery` | `git-auth-and-upload`, `commit-message-spec`, `branch-naming`, `push-readiness-gate`, `pr-craft-guide` | 提交/推送前检查 Git 登录凭据；宿主机已有凭据时主动询问是否直接代传；可配置 Commit/PR 规范与发布门禁 |
 | `docs-sync` | `contract-docs-sync` | 仅在 `strict+` 且改动 API/CLI/Schema 等契约文件而未更新文档时轻提醒 |
 
 ---
