@@ -1,0 +1,7 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.criterion.local.yaml
+.criterion.local.json
+.DS_Store
+Thumbs.db

@@ -1,0 +1,10 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/core" },
+    { "path": "packages/rules" },
+    { "path": "packages/adapters" },
+    { "path": "packages/mcp" },
+    { "path": "packages/cli" }
+  ]
+}
