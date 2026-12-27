@@ -4,14 +4,36 @@
 
 **轻量而复杂的个人 AI Agent 工程规范引擎**
 
-*真自动触发 · 分阶段省 Token · 强度挡位与全开关 · 路径级策略 · 跨宿主适配*
+<sub>真自动触发 · 分阶段省 Token · 强度挡位与全开关 · 路径级策略 · 跨宿主适配</sub>
 
-**简体中文** | [English](./README.en.md)
+<p>
+  <strong>简体中文</strong>
+  &nbsp;·&nbsp;
+  <a href="./README.en.md">English</a>
+  &nbsp;·&nbsp;
+  <a href="./README.ja.md">日本語</a>
+  &nbsp;·&nbsp;
+  <a href="./README.fr.md">Français</a>
+</p>
 
-![Node](https://img.shields.io/badge/Node.js-%3E%3D20-339933?logo=node.js&logoColor=white)
-![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white)
-![License](https://img.shields.io/badge/License-MIT-blue.svg)
-![Local-First](https://img.shields.io/badge/Execution-Local%200--Token%20Fast--Path-brightgreen)
+<p>
+  <a href="#核心特性">核心特性</a>
+  &nbsp;·&nbsp;
+  <a href="#安装规范">安装规范</a>
+  &nbsp;·&nbsp;
+  <a href="#日常控制与定制">日常控制</a>
+  &nbsp;·&nbsp;
+  <a href="#内置-6-大规范域21-条规则">内置规则</a>
+  &nbsp;·&nbsp;
+  <a href="#拓展到其它-agent-的-prompt-规范">宿主拓展</a>
+</p>
+
+<p>
+  <img src="https://img.shields.io/badge/Node.js-%3E%3D20-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js >= 20">
+  <img src="https://img.shields.io/badge/TypeScript-5.x-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5.x">
+  <img src="https://img.shields.io/badge/Execution-0--Token%20Fast--Path-10b981?style=flat-square" alt="0-Token Fast-Path">
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-2EA44F?style=flat-square" alt="MIT License"></a>
+</p>
 
 </div>
 
@@ -30,16 +52,12 @@
 - **渐进式深度层（Micro-Skills）**：平时 0 上下文占用，仅在**开发阶段 + 变更风险**达标时定向唤醒单个微技能，并只喂入裁剪后的高危文件范围；
 - **极简控制面（Minimal MCP）**：零外部 SDK 依赖，仅暴露 3 个元工具，支持在对话中直接查状态、调挡位、设风格、临时豁免。
 
-```text
-Host Adapters (Antigravity Hooks | Claude Code Hooks | Git Hooks | Minimal MCP)
-                                    │  JSON Event / CLI
-                                    ▼
-  Criterion Core Engine (0-Token 本地核: Stack探测 + Stage/Risk感知 + 三维策略矩阵 + 路径策略)
-        ├── L0 Skip         (原型/低风险/ignorePaths/豁免 -> 0ms, 0 Token, 记录节省 Token)
-        ├── L1 Fast Check   (远端同步 / 密钥 / 多语言Sink / Commit规范 -> <50ms, 0 Token)
-        ├── L2 Micro-Nudge  (1~2 行精准提醒, 会话内自动去重防刷屏)
-        ├── L3 Wake Skill   (按需唤醒单域 Micro-Skill + 精准敏感文件清单)
-        └── L4 Hard Gate    (拦截私钥泄露 / 强推保护分支 / 破坏性命令 / 未验证结束任务)
+```mermaid
+flowchart LR
+    A["多宿主壳层<br/>Hooks · Git · MCP"] --> B["0-Token 本地核<br/>Stack · Stage · Risk"]
+    B --> C["L0 / L1 毫秒快路径<br/>跳过或 0-Token 扫描"]
+    B --> D["L2 / L3 渐进提示<br/>轻提醒或定向微技能"]
+    B --> E["L4 硬门禁阻断<br/>密钥 · 强推 · 破坏操作"]
 ```
 
 ---
@@ -55,8 +73,9 @@ Host Adapters (Antigravity Hooks | Claude Code Hooks | Git Hooks | Minimal MCP)
 
 ---
 
-## 安装规范（Installation Specification）
+## 安装规范
 
+> [!TIP]
 > 完整细节、离线/慢网调优与故障排查见 [docs/INSTALL.md](./docs/INSTALL.md)。
 
 ### 1. 前置要求与目录规范
@@ -216,7 +235,7 @@ pathPolicies:
 Project_criterion/
 ├── packages/
 │   ├── core/       # @criterion/core     策略引擎、技术栈探测、Glob/路径策略、自定义规则加载、Waiver、Trace
-│   ├── rules/      # @criterion/rules    6 大内置规范域 (19 条规则)
+│   ├── rules/      # @criterion/rules    6 大内置规范域 (21 条规则)
 │   ├── adapters/   # @criterion/adapters Antigravity / Claude Code / Git Hooks 协议转换与安装器
 │   ├── mcp/        # @criterion/mcp      零依赖极简 Stdio MCP (3 个元工具)
 │   └── cli/        # @criterion/cli      统一 CLI (`criterion`)

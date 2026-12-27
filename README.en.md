@@ -4,14 +4,36 @@
 
 **A Lightweight yet Sophisticated Engineering-Standards Engine for AI-Assisted Development**
 
-*Deterministic Auto-Triggering · Stage- & Risk-Gated Token Economy · Tunable Intensity Tiers · Path Policies · Multi-Host Adapters*
+<sub>Deterministic Auto-Triggering · Stage- &amp; Risk-Gated Token Economy · Tunable Intensity Tiers · Path Policies · Multi-Host Adapters</sub>
 
-[简体中文](./README.md) | **English**
+<p>
+  <a href="./README.md">简体中文</a>
+  &nbsp;·&nbsp;
+  <strong>English</strong>
+  &nbsp;·&nbsp;
+  <a href="./README.ja.md">日本語</a>
+  &nbsp;·&nbsp;
+  <a href="./README.fr.md">Français</a>
+</p>
 
-![Node](https://img.shields.io/badge/Node.js-%3E%3D20-339933?logo=node.js&logoColor=white)
-![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white)
-![License](https://img.shields.io/badge/License-MIT-blue.svg)
-![Local-First](https://img.shields.io/badge/Execution-Local%200--Token%20Fast--Path-brightgreen)
+<p>
+  <a href="#key-capabilities">Capabilities</a>
+  &nbsp;·&nbsp;
+  <a href="#installation-specification">Installation</a>
+  &nbsp;·&nbsp;
+  <a href="#everyday-controls--customization">Controls</a>
+  &nbsp;·&nbsp;
+  <a href="#built-in-domains--rules-21-rules">Rules</a>
+  &nbsp;·&nbsp;
+  <a href="#prompt-specification-for-extending-to-other-agents">Extend</a>
+</p>
+
+<p>
+  <img src="https://img.shields.io/badge/Node.js-%3E%3D20-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js >= 20">
+  <img src="https://img.shields.io/badge/TypeScript-5.x-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5.x">
+  <img src="https://img.shields.io/badge/Execution-0--Token%20Fast--Path-10b981?style=flat-square" alt="0-Token Fast-Path">
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-2EA44F?style=flat-square" alt="MIT License"></a>
+</p>
 
 </div>
 
@@ -30,16 +52,12 @@ Traditional engineering guardrails break down in daily AI-agent workflows (Claud
 - **Progressive Semantic Layer (Micro-Skills)**: Zero idle context overhead; Criterion wakes a single scoped micro-skill **only** when both the detected development stage and change risk justify spending tokens.
 - **Minimal Control Plane (Stdio MCP)**: Zero external SDK dependencies, exposing only 3 meta-tools (`criterion_status`, `criterion_evaluate`, `criterion_control`) for in-chat inspection, tier switching, and waivers.
 
-```text
-Host Adapters (Antigravity Hooks | Claude Code Hooks | Git Hooks | Minimal MCP)
-                                    │  JSON Event / CLI
-                                    ▼
-  Criterion Core Engine (0-Token Local Brain: Stack + Stage/Risk + 3D Policy + Path Policies)
-        ├── L0 Skip         (prototype/low-risk/ignorePaths/waiver -> 0ms, 0 tokens, logs savings)
-        ├── L1 Fast Check   (remote sync / secrets / multi-lang sinks / commit spec -> <50ms, 0 tokens)
-        ├── L2 Micro-Nudge  (1–2 line focused nudge, deduplicated per session)
-        ├── L3 Wake Skill   (on-demand single micro-skill + pruned sensitive file scope)
-        └── L4 Hard Gate    (blocks secrets, force-push, destructive ops, unverified stop)
+```mermaid
+flowchart LR
+    A["Host Shells<br/>Hooks · Git · MCP"] --> B["0-Token Local Core<br/>Stack · Stage · Risk"]
+    B --> C["L0 / L1 Fast Path<br/>Skip or 0-Token Scan"]
+    B --> D["L2 / L3 Progressive<br/>Nudge or Micro-Skill"]
+    B --> E["L4 Hard Gate<br/>Secrets · Force-Push"]
 ```
 
 ---
@@ -217,7 +235,7 @@ You are connected to the local Criterion policy engine via MCP (`criterion_*` to
 Project_criterion/
 ├── packages/
 │   ├── core/       # @criterion/core     Policy engine, stack detector, glob/path policies, custom rule loader, waivers, trace
-│   ├── rules/      # @criterion/rules    6 built-in domains (19 multi-language rules)
+│   ├── rules/      # @criterion/rules    6 built-in domains (21 multi-language rules)
 │   ├── adapters/   # @criterion/adapters Antigravity / Claude Code / Git Hooks protocol bridges & installers
 │   ├── mcp/        # @criterion/mcp      Zero-dependency minimal Stdio MCP server (3 meta-tools)
 │   └── cli/        # @criterion/cli      Unified CLI (`criterion`)
